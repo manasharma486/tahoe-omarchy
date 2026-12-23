@@ -1,0 +1,15 @@
+{
+  "modules": {
+    "desktop": true,
+    "notch": true,
+    "notifcenter": true,
+    "switcher": true,
+    "overview": true
+  },
+  "appearance": {
+    "darkStyle": "glass"
+  },
+  "widgets": {
+    "imageDir": "~/Pictures"
+  }
+}

@@ -1,0 +1,302 @@
+#!/usr/bin/env bash
+# tahoe-shell: start, stop and talk to the Tahoe Quickshell instance
+# (~/.local/share/tahoe/shell: notch, desktop widgets and icons, window
+# switcher, notification centre). It runs beside the Omarchy shell and never
+# replaces any part of it.
+#
+#   tahoe-shell start            run it (stays in the foreground as its supervisor)
+#   tahoe-shell stop | restart | status
+#   tahoe-shell ipc <target> <fn> [args...]
+#   tahoe-shell settings [page]  open the settings app (its own process)
+#   tahoe-shell log [-f] [lines]
+#
+# Environment:
+#   TAHOE_SHELL_DIR  Quickshell sources (default $XDG_DATA_HOME/tahoe/shell)
+#   TAHOE_CONFIG_DIR  preference directory (default $XDG_CONFIG_HOME/tahoe)
+#   TAHOE_ONLY       load only this module, or a comma list (development)
+#   TAHOE_WATCH=1    let Quickshell reload on file changes (off by default)
+set -u
+
+# The installer can supply its files under HOME even in a session using
+# custom XDG roots. Resolve code and preferences independently.
+SHELL_DIR="$HOME/.local/share/tahoe/shell"
+if [[ -n ${TAHOE_SHELL_DIR:-} ]]; then
+  SHELL_DIR=$TAHOE_SHELL_DIR
+elif [[ ${XDG_DATA_HOME:-} == /* && -f $XDG_DATA_HOME/tahoe/shell/shell.qml ]]; then
+  SHELL_DIR="$XDG_DATA_HOME/tahoe/shell"
+fi
+if [[ -z ${TAHOE_CONFIG_DIR:-} ]]; then
+  TAHOE_CONFIG_DIR="$HOME/.config/tahoe"
+  if [[ ${XDG_CONFIG_HOME:-} == /* ]] &&
+     [[ -f $XDG_CONFIG_HOME/tahoe/shell-config.json || -d $XDG_CONFIG_HOME/tahoe/core ||
+        ( ! -f $TAHOE_CONFIG_DIR/shell-config.json && ! -d $TAHOE_CONFIG_DIR/core ) ]]; then
+    TAHOE_CONFIG_DIR="$XDG_CONFIG_HOME/tahoe"
+  fi
+  export TAHOE_CONFIG_DIR
+fi
+STATE="$HOME/.local/state/tahoe"
+[[ ${XDG_STATE_HOME:-} == /* ]] && STATE="$XDG_STATE_HOME/tahoe"
+RUNTIME="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
+# Another config directory gets its own lock, pid file and log, so a copy under
+# test never collides with the real one.
+KEY=""
+[[ -n ${TAHOE_SHELL_DIR:-} ]] && KEY="-$(printf '%s' "$SHELL_DIR" | md5sum | cut -c1-8)"
+LOG="$STATE/shell$KEY.log"
+PIDFILE="$RUNTIME/tahoe-shell$KEY.pid"
+LOCK="$RUNTIME/tahoe-shell$KEY.lock"
+LOG_MAX=1048576        # bytes; the log is cut back to its last third above this
+FAST_CRASH_SECS=10     # a run shorter than this counts as a crash at startup
+FAST_CRASH_LIMIT=5     # this many in a row and the supervisor gives up
+PATH="$HOME/.local/bin:/usr/local/bin:/usr/bin:/bin:$PATH"
+export PATH
+
+mkdir -p "$STATE" 2>/dev/null
+
+log() { printf '%s tahoe-shell: %s\n' "$(date '+%F %T')" "$*" >>"$LOG" 2>/dev/null; }
+
+# Keep the log bounded. Called before each start and by the writer below.
+trim_log() {
+  local size
+  size=$(stat -c %s "$LOG" 2>/dev/null || echo 0)
+  if (( size > LOG_MAX )); then
+    tail -c $(( LOG_MAX / 3 )) "$LOG" >"$LOG.tmp" 2>/dev/null && cat "$LOG.tmp" >"$LOG"
+    rm -f "$LOG.tmp"
+    log "log trimmed (was $size bytes)"
+  fi
+}
+
+# Appends stdin to the log and trims it now and then, so one long run cannot
+# grow it without bound either.
+write_log() {
+  local n=0 line
+  while IFS= read -r line; do
+    printf '%s\n' "$line" >>"$LOG"
+    (( ++n % 500 == 0 )) && trim_log
+  done
+}
+
+# The session's Wayland display, also when called from outside the session
+# (an Omarchy hook started by a timer, an ssh login).
+find_display() {
+  local sock="${WAYLAND_DISPLAY:-}"
+  [[ $sock == /* ]] || sock="$RUNTIME/$sock"
+  if [[ -z ${WAYLAND_DISPLAY:-} || ! -S $sock ]]; then
+    sock=$(ls -t "$RUNTIME"/wayland-[0-9]* 2>/dev/null | grep -v '\.lock$' | head -n1)
+    [[ -n $sock ]] && export WAYLAND_DISPLAY="${sock##*/}"
+  fi
+  if [[ -z ${HYPRLAND_INSTANCE_SIGNATURE:-} ]]; then
+    local sig
+    sig=$(ls -t "$RUNTIME/hypr" 2>/dev/null | head -n1)
+    [[ -n $sig ]] && export HYPRLAND_INSTANCE_SIGNATURE="$sig"
+  fi
+}
+
+supervisor_pid() {
+  local pid
+  pid=$(cat "$PIDFILE" 2>/dev/null) || return 1
+  [[ $pid =~ ^[0-9]+$ ]] && kill -0 "$pid" 2>/dev/null || return 1
+  # Guard against a recycled pid.
+  grep -qa 'tahoe-shell' "/proc/$pid/cmdline" 2>/dev/null || return 1
+  printf '%s\n' "$pid"
+}
+
+# The pid of the qs process running this config, if any.
+shell_pid() {
+  qs list -p "$SHELL_DIR" --any-display -j 2>/dev/null | jq -r '.[0].pid // empty' 2>/dev/null
+}
+
+ipc() {
+  # Quickshell 0.3 can return success for a missing handler. Give callers a
+  # failure status so panel commands can fall back to their built-in views.
+  local reply
+  reply=$(timeout 4s qs -p "$SHELL_DIR" ipc --any-display call "$@") || return $?
+  case "$reply" in
+    "Target not found."|"Function not found.") echo "$reply" >&2; return 1 ;;
+  esac
+  if [[ -n $reply ]]; then printf '%s\n' "$reply"; fi
+  return 0
+}
+
+answers() { [[ $(ipc shell ping 2>/dev/null) == ok ]]; }
+
+cmd_start() {
+  if ! command -v qs >/dev/null 2>&1; then
+    echo "tahoe-shell: qs (quickshell) not found in PATH" >&2
+    log "qs (quickshell) not found in PATH"
+    exit 1
+  fi
+  if [[ ! -f $SHELL_DIR/shell.qml ]]; then
+    echo "tahoe-shell: $SHELL_DIR/shell.qml not found" >&2
+    log "$SHELL_DIR/shell.qml not found"
+    exit 1
+  fi
+
+  # One supervisor at a time. The lock is held for as long as this one lives.
+  exec 9>"$LOCK"
+  if ! flock -n 9; then
+    echo "tahoe-shell: already running" >&2
+    exit 0
+  fi
+  if [[ -n $(shell_pid) ]]; then
+    echo "tahoe-shell: an instance of $SHELL_DIR is already running" >&2
+    exit 0
+  fi
+
+  # Wait for Hyprland (autostart can fire before its socket answers).
+  local i display
+  for (( i = 0; i < 150; i++ )); do
+    find_display
+    display=${WAYLAND_DISPLAY:-}
+    [[ $display == /* ]] || display="$RUNTIME/$display"
+    [[ -S $display ]] && hyprctl version >/dev/null 2>&1 && break
+    sleep 0.2
+  done
+  if ! hyprctl version >/dev/null 2>&1; then
+    log "Hyprland did not answer after 30 s; not starting"
+    echo "tahoe-shell: Hyprland is not running" >&2
+    exit 1
+  fi
+
+  export QT_QPA_PLATFORM="${QT_QPA_PLATFORM:-wayland}"
+  # Agents edit the modules in place; the running shell must not reload under
+  # them, and a failed reload must not put a dialog on screen.
+  [[ ${TAHOE_WATCH:-0} == 1 ]] || export QS_DISABLE_FILE_WATCHER=1
+  export QS_NO_RELOAD_POPUP=1 QS_DISABLE_CRASH_HANDLER=1
+  if [[ -z ${QS_ICON_THEME:-} ]] && command -v gsettings >/dev/null 2>&1; then
+    local icons
+    icons=$(gsettings get org.gnome.desktop.interface icon-theme 2>/dev/null | tr -d "'")
+    [[ -n $icons ]] && export QS_ICON_THEME="$icons"
+  fi
+
+  echo $$ >"$PIDFILE"
+  local child=""
+  trap '[[ -n $child ]] && kill "$child" 2>/dev/null; rm -f "$PIDFILE"; log "stopped"; exit 0' TERM INT HUP
+
+  local fast=0 start now rc
+  while :; do
+    trim_log
+    log "starting qs -p $SHELL_DIR${TAHOE_ONLY:+ (TAHOE_ONLY=$TAHOE_ONLY)}"
+    start=$(date +%s)
+    # The lock fd is closed for qs so a stray qs cannot hold it.
+    # qt.qpa.services: Qt's "Failed to register with host portal" line, which
+    # every Quickshell instance on this desktop prints and which means nothing here.
+    qs -n -p "$SHELL_DIR" --no-color --log-rules 'qt.qpa.services.warning=false' 9>&- > >(write_log) 2>&1 &
+    child=$!
+    wait "$child"
+    rc=$?
+    child=""
+    now=$(date +%s)
+    case $rc in
+      0|130|143)
+        log "qs exited ($rc); not restarting"
+        rm -f "$PIDFILE"
+        exit 0 ;;
+    esac
+    log "qs exited with code $rc after $(( now - start )) s"
+    if (( now - start < FAST_CRASH_SECS )); then
+      fast=$(( fast + 1 ))
+    else
+      fast=0
+    fi
+    if (( fast >= FAST_CRASH_LIMIT )); then
+      log "giving up after $fast crashes in a row at startup"
+      rm -f "$PIDFILE"
+      command -v notify-send >/dev/null 2>&1 &&
+        notify-send -u critical -a "Tahoe shell" "Tahoe shell stopped" \
+          "It crashed $fast times in a row while starting. Run tahoe-doctor, or see $LOG"
+      exit 1
+    fi
+    sleep $(( fast > 0 ? 1 << (fast - 1) : 1 ))
+  done
+}
+
+cmd_stop() {
+  local pid i
+  find_display
+  if pid=$(supervisor_pid); then
+    kill -TERM "$pid" 2>/dev/null
+    for (( i = 0; i < 50; i++ )); do
+      kill -0 "$pid" 2>/dev/null || break
+      sleep 0.1
+    done
+  fi
+  # A qs left without its supervisor (or started by hand).
+  pid=$(shell_pid)
+  if [[ -n $pid ]]; then
+    kill -TERM "$pid" 2>/dev/null
+    for (( i = 0; i < 50; i++ )); do
+      kill -0 "$pid" 2>/dev/null || break
+      sleep 0.1
+    done
+    kill -0 "$pid" 2>/dev/null && kill -KILL "$pid" 2>/dev/null
+  fi
+  rm -f "$PIDFILE"
+  return 0
+}
+
+# Start in the background, detached from the caller, and wait until it answers.
+cmd_start_detached() {
+  find_display
+  setsid -f "$0" start </dev/null >/dev/null 2>&1
+  local i
+  for (( i = 0; i < 100; i++ )); do
+    answers && return 0
+    sleep 0.1
+  done
+  echo "tahoe-shell: started but not answering IPC yet; see $LOG" >&2
+  return 1
+}
+
+cmd_status() {
+  find_display
+  local sup pid rc=0
+  if sup=$(supervisor_pid); then echo "supervisor: running (pid $sup)"; else echo "supervisor: not running"; rc=1; fi
+  pid=$(shell_pid)
+  if [[ -n $pid ]]; then echo "quickshell: running (pid $pid)"; else echo "quickshell: not running"; rc=1; fi
+  if answers; then
+    echo "ipc: ok"
+    ipc shell modules 2>/dev/null | sed 's/^/module: /'
+  else
+    echo "ipc: no answer"
+    rc=1
+  fi
+  echo "config: $SHELL_DIR"
+  echo "log: $LOG"
+  return $rc
+}
+
+cmd_settings() {
+  find_display
+  local entry="$SHELL_DIR/settings.qml" page="${1:-}"
+  if qs -p "$entry" ipc --any-display call settings open "$page" >/dev/null 2>&1; then
+    return 0
+  fi
+  export QS_NO_RELOAD_POPUP=1 QS_DISABLE_CRASH_HANDLER=1 QS_DISABLE_FILE_WATCHER=1
+  if [[ -z ${QS_ICON_THEME:-} ]] && command -v gsettings >/dev/null 2>&1; then
+    QS_ICON_THEME=$(gsettings get org.gnome.desktop.interface icon-theme 2>/dev/null | tr -d "'")
+    export QS_ICON_THEME
+  fi
+  TAHOE_SETTINGS_PAGE="$page" qs -n -d -p "$entry" >/dev/null 2>&1
+}
+
+cmd_log() {
+  if [[ ${1:-} == -f ]]; then
+    exec tail -n "${2:-50}" -f "$LOG"
+  fi
+  tail -n "${1:-200}" "$LOG"
+}
+
+case "${1:-}" in
+  start)    shift; cmd_start "$@" ;;
+  stop)     cmd_stop ;;
+  restart)  cmd_stop; cmd_start_detached ;;
+  status)   cmd_status ;;
+  ipc)      shift; find_display
+            (( $# >= 2 )) || { echo "Usage: tahoe-shell ipc <target> <fn> [args...]" >&2; exit 2; }
+            ipc "$@" ;;
+  settings) shift; cmd_settings "$@" ;;
+  log)      shift; cmd_log "$@" ;;
+  *)
+    echo "Usage: tahoe-shell start|stop|restart|status|ipc <target> <fn> [args...]|settings [page]|log [-f] [lines]" >&2
+    exit 2 ;;
+esac

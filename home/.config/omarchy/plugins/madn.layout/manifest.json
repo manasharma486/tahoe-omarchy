@@ -1,0 +1,11 @@
+{
+  "schemaVersion": 1,
+  "id": "madn.layout",
+  "name": "Tahoe Workspace Layout",
+  "version": "1.0.0",
+  "author": "madn",
+  "description": "Choose the active workspace layout and default layout, or open Plugin Manager.",
+  "kinds": ["bar-widget"],
+  "entryPoints": {"barWidget":"BarWidget.qml"},
+  "barWidget": {"displayName":"Workspace Layout","description":"Current and default layouts","category":"Utilities","allowMultiple":false,"defaultSection":"left"}
+}

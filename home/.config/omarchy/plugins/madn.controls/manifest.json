@@ -1,0 +1,11 @@
+{
+  "schemaVersion": 1,
+  "id": "madn.controls",
+  "name": "Tahoe controls",
+  "version": "2.0.0",
+  "author": "madn",
+  "description": "Search and a macOS-style Control Center",
+  "kinds": ["bar-widget"],
+  "entryPoints": { "barWidget": "center/ControlCenter.qml" },
+  "barWidget": { "displayName": "Tahoe controls", "description": "Search and Control Center", "category": "Desktop", "allowMultiple": false, "defaultSection": "right" }
+}

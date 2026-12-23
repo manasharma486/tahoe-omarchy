@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Action
+Name=Quick Look
+Icon=document-preview
+Profiles=local;
+
+[X-Action-Profile local]
+Name=Preview in Tahoe
+MimeTypes=all/all;
+Schemes=file;
+SelectionCount==1
+Exec=tahoe-quicklook -- %f

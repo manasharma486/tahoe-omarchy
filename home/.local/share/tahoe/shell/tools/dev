@@ -1,0 +1,110 @@
+#!/usr/bin/env bash
+# tools/dev: a private tahoe-shell instance that loads ONE module, for working
+# on that module while other people work on others in the same directory.
+#
+#   tools/dev start <module> [VAR=value ...]   start (or restart) it
+#   tools/dev stop <module>
+#   tools/dev status <module>
+#   tools/dev log <module> [lines]             the instance's own log
+#   tools/dev errors <module>                  only WARN/ERROR lines of that log
+#   tools/dev ipc <module> <target> <fn> [args...]
+#   tools/dev layers <module>                  its layer surfaces: namespace x,y wxh
+#   tools/dev shot <module> [x,y wxh]          screenshot to a PNG, prints the path
+#   tools/dev path <module>                    the instance's config path
+#
+# <module> is notch, desktop, switcher or notifcenter; "settings" runs
+# settings.qml the same way.
+#
+# How it stays apart from everything else:
+#   - Quickshell tells instances apart by the config path they were started
+#     with, as given, not resolved. Each module gets a symlink to the shell
+#     directory under $XDG_RUNTIME_DIR/tahoe-dev/, so `qs -p <symlink>` is its
+#     own instance for -n, `qs ipc`, `qs list` and `qs kill`, while reading the
+#     very same files.
+#   - TAHOE_ONLY=<module> makes shell.qml load only that module.
+#   - TAHOE_CONFIG_DIR points settings and state at a private directory, so a
+#     test never rewrites ~/.config/tahoe. Pass TAHOE_CONFIG_DIR=$HOME/.config/tahoe
+#     after the module name to use the real one.
+#   - The file watcher is off: the instance runs the code it started with until
+#     you `start` it again. Edits by others cannot reload it under you.
+set -u
+
+SHELL_DIR="$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)"
+RUNTIME="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
+DEV="$RUNTIME/tahoe-dev"
+
+usage() { sed -n '2,15p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2; }
+
+cmd="${1:-}"; mod="${2:-}"
+[[ -n $cmd && -n $mod ]] || usage
+case $mod in
+  notch|desktop|switcher|notifcenter|settings) ;;
+  *) echo "tools/dev: unknown module '$mod'" >&2; exit 2 ;;
+esac
+shift 2
+
+mkdir -p "$DEV"
+LINK="$DEV/$mod"
+LOG="$DEV/$mod.log"
+CFG="$DEV/$mod.config"
+ln -sfn "$SHELL_DIR" "$LINK"
+# The path Quickshell knows the instance by.
+if [[ $mod == settings ]]; then CONF="$LINK/settings.qml"; else CONF="$LINK"; fi
+
+pid() { qs list -p "$CONF" -j 2>/dev/null | jq -r '.[0].pid // empty' 2>/dev/null; }
+
+stop() {
+  local p i
+  p=$(pid)
+  [[ -n $p ]] || return 0
+  kill -TERM "$p" 2>/dev/null
+  for (( i = 0; i < 30; i++ )); do kill -0 "$p" 2>/dev/null || return 0; sleep 0.1; done
+  kill -KILL "$p" 2>/dev/null
+}
+
+case $cmd in
+  start)
+    stop
+    : >"$LOG"
+    icons=$(gsettings get org.gnome.desktop.interface icon-theme 2>/dev/null | tr -d "'")
+    # Extra VAR=value arguments come last, so they win.
+    env QS_DISABLE_FILE_WATCHER=1 QS_NO_RELOAD_POPUP=1 QS_DISABLE_CRASH_HANDLER=1 \
+        QS_ICON_THEME="${QS_ICON_THEME:-$icons}" \
+        TAHOE_ONLY="$mod" TAHOE_CONFIG_DIR="$CFG" "$@" \
+        setsid -f qs -p "$CONF" --no-color --log-rules 'qt.qpa.services.warning=false' >"$LOG" 2>&1 </dev/null
+    for (( i = 0; i < 50; i++ )); do
+      grep -qE 'Configuration Loaded|Failed to load configuration' "$LOG" 2>/dev/null && break
+      sleep 0.1
+    done
+    sleep 0.5
+    if [[ -z $(pid) ]]; then
+      echo "tools/dev: the instance did not stay up. Log:" >&2
+      cat "$LOG" >&2
+      exit 1
+    fi
+    echo "started $mod: pid $(pid), log $LOG"
+    grep -E '^ *(WARN|ERROR)' "$LOG" || true
+    ;;
+  stop)    stop ;;
+  status)
+    p=$(pid)
+    if [[ -n $p ]]; then
+      echo "running (pid $p) as $CONF"
+      [[ $mod == settings ]] || qs -p "$CONF" ipc call shell modules 2>/dev/null
+    else
+      echo "not running"
+      exit 1
+    fi ;;
+  log)     tail -n "${1:-200}" "$LOG" ;;
+  errors)  grep -E '^ *(WARN|ERROR)' "$LOG" || echo "no warnings or errors in $LOG" ;;
+  ipc)     (( $# >= 2 )) || usage; qs -p "$CONF" ipc call "$@" ;;
+  layers)
+    p=$(pid); [[ -n $p ]] || { echo "not running" >&2; exit 1; }
+    hyprctl layers -j | jq -r --argjson pid "$p" '.. | objects | select(.namespace? and .pid == $pid) | "\(.namespace) \(.x),\(.y) \(.w)x\(.h)"' ;;
+  shot)
+    out="$DEV/$mod-$(date +%H%M%S).png"
+    if [[ -n ${1:-} ]]; then grim -g "$*" "$out"; else grim "$out"; fi
+    echo "$out" ;;
+  path)    echo "$CONF" ;;
+  *) usage ;;
+esac

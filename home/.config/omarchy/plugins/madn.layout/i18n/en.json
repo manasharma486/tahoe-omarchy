@@ -1,0 +1,9 @@
+{
+  "workspace": "Workspace %1",
+  "default": "Default for empty workspaces",
+  "dwindle": "Tiling",
+  "scrolling": "Scrolling",
+  "floating": "Floating",
+  "plugins": "Manage Plugins…",
+  "tooltip": "%1 · Right-click to manage plugins"
+}

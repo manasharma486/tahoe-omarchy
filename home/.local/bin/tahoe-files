@@ -1,0 +1,140 @@
+#!/usr/bin/python3 -I
+"""Launch PCManFM-Qt with the Finder profile and a private theme palette."""
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import tomllib
+
+home = Path.home()
+def location(variable, default, suffix):
+    """Use an XDG override only when the requested resource exists there."""
+    candidate = Path(os.getenv(variable) or home / default) / suffix
+    return candidate if candidate.is_absolute() and candidate.exists() else home / default / suffix
+
+
+profile = location("XDG_CONFIG_HOME", ".config", "pcmanfm-qt/tahoe/qtengine.json").parent
+template = location("XDG_DATA_HOME", ".local/share", "tahoe/finder.qss")
+colors = location("XDG_STATE_HOME", ".local/state", "omarchy/current/theme/colors.toml")
+try:
+    theme = tomllib.loads(colors.read_text())
+except (OSError, ValueError):
+    theme = {}
+light = theme.get("mode") == "light"
+cache = Path(os.getenv("XDG_RUNTIME_DIR") or os.getenv("XDG_CACHE_HOME") or home / ".cache") / "tahoe-finder" / ("light" if light else "dark")
+
+# White text always has a dark selection fill. Menus and breadcrumbs share
+# the title-bar tint, while the file pane stays neutral.
+def write(path, value):
+    if path.exists() and path.read_text() == value:
+        return
+    with tempfile.NamedTemporaryFile(mode="w", dir=path.parent, delete=False) as tmp:
+        tmp.write(value)
+    os.replace(tmp.name, path)
+
+
+def replace_tokens(data, replacements):
+    return re.sub("|".join(map(re.escape, replacements)), lambda m: replacements[m[0]], data)
+
+
+def render():
+    icons = profile / "icons"
+    sheet = template.read_text()
+    if light:
+        light_icons = cache / "icons"
+        light_icons.mkdir(mode=0o700, exist_ok=True)
+        for path in icons.glob("*.svg"):
+            write(light_icons / path.name, replace_tokens(path.read_text(), {
+                "#dcdde3": "#35455e", "#b9bac1": "#465975", "#98989f": "#52627a"
+            }))
+        icons = light_icons
+        # Preserve white text on blue selections and the checkmark glyphs.
+        sheet = sheet.replace("color: #ffffff", "color: #1b2535")
+        sheet = sheet.replace("selection-color: #1b2535", "selection-color: #ffffff")
+        sheet = sheet.replace("background: #0064cc; color: #1b2535", "background: #0064cc; color: #ffffff")
+        sheet = replace_tokens(sheet, {
+            "#292b32": "#eef1f7", "#e8e8ed": "#1b2535", "#1e1f24": "#f5f7fb",
+            "#26272d": "#f4f6fa", "#6f7078": "#687488", "#17181c": "#d1d7e1",
+            "#a9aab2": "#465570", "#1b1c21": "#ffffff", "#f2f2f5": "#172337",
+            "#3d3e46": "#dce2ed", "#25262b": "#eff1f5", "#232632": "#e7edf6",
+            "#21222d": "#e9eef6", "#25212f": "#e5eaf4", "#e3e3e8": "#1b2535",
+            "#8b8c95": "#596980", "#24252b": "#e9eef6", "#a1a2aa": "#4d6079",
+            "#303138": "#d7dee8", "#2a2b31": "#f6f8fc", "#98989f": "#506078",
+            "#2a2b32": "#ffffff", "#25262c": "#e2e7ef", "#3a3b42": "#ccd3e0",
+            "#f0f0f4": "#1b2535", "#45464e": "#cbd4e2", "#33343b": "#ffffff",
+            "#50515a": "#afbdd0", "#474851": "#d1d9e7", "#55565f": "#c7d2e3",
+            "#2f3036": "#e9eef4", "#46474f": "#dee3ea", "#5a5b64": "#9ba9bc",
+            "#33343a": "#f1f3f7", "#40414a": "#cad3e1", "#c9cad1": "#31435e",
+            "rgba(255,255,255,": "rgba(26,52,86,", "rgba(0,0,0,0.25)": "#ffffff"
+        })
+    # PCManFM also draws item text and symbolic icons using QPalette.
+    palette = (profile / "qtengine.colors").read_text()
+    palette = palette.replace("=10,132,255", "=0,100,204")
+    if light:
+        palette = replace_tokens(palette, {
+            "=38,39,45": "=238,241,247", "=48,49,55": "=223,230,240",
+            "=232,232,237": "=27,37,53", "=166,166,172": "=78,92,114",
+            "=163,164,169": "=78,92,114", "=30,31,36": "=245,247,251",
+            "=38,39,44": "=233,238,246", "=40,41,46": "=233,238,246",
+            "=42,43,48": "=233,238,246", "=64,156,255": "=0,91,183",
+            "=24,61,102": "=197,220,254"
+        })
+    engine = json.loads((profile / "qtengine.json").read_text())
+    engine["theme"]["colorScheme"] = str(cache / "qtengine.colors")
+    write(cache / "qtengine.colors", palette)
+    write(cache / "qtengine.json", json.dumps(engine))
+    write(cache / "finder.qss", sheet.replace("@icons@", str(icons).replace('"', '\\"')))
+    os.environ["QTENGINE_CONFIG"] = str(cache / "qtengine.json")
+
+
+def targets(args):
+    if not args:
+        return [str(home)]
+    if args[0] == "--":
+        return args[1:] or [str(home)]
+    places = {"DOWNLOAD": "Downloads", "DOCUMENTS": "Documents", "PICTURES": "Pictures"}
+    if len(args) != 2 or args[0] != "--place" or args[1] not in places:
+        return args
+    if shutil.which("xdg-user-dir"):
+        try:
+            result = subprocess.run(["xdg-user-dir", args[1]], capture_output=True, text=True,
+                                    check=True, timeout=1).stdout.removesuffix("\n")
+            directory = Path(result)
+            if directory.is_absolute() and directory != home and directory.is_dir():
+                return [str(directory)]
+        except (OSError, UnicodeError, subprocess.SubprocessError):
+            pass
+    directory = home / places[args[1]]
+    return [str(directory if directory.is_dir() else home)]
+
+
+if __name__ == "__main__":
+    paths = targets(sys.argv[1:])
+    if not shutil.which("pcmanfm-qt"):
+        for other in ("nautilus", "thunar", "dolphin", "nemo", "pcmanfm"):
+            if shutil.which(other):
+                os.execvp(other, [other, "--", *paths])
+        if shutil.which("notify-send"):
+            subprocess.run(["notify-send", "Finder unavailable", "Install pcmanfm-qt or another file manager."])
+        raise SystemExit("No file manager installed")
+    style = []
+    try:
+        cache.mkdir(mode=0o700, parents=True, exist_ok=True)
+        render()
+        style = ["-stylesheet", str(cache / "finder.qss")]
+    except (OSError, ValueError, KeyError, TypeError) as error:
+        print(f"Finder style unavailable, using Qt defaults: {error}", file=sys.stderr)
+    # Omarchy exports hyprland-, which has no applications.menu. libfm-qt
+    # ships the LXQt menu on Arch. Respect an existing working custom menu.
+    roots = [Path(os.getenv("XDG_CONFIG_HOME") or home / ".config")]
+    roots.extend(Path(d) for d in (os.getenv("XDG_CONFIG_DIRS") or "/etc/xdg").split(":") if d)
+    for prefix in (os.getenv("XDG_MENU_PREFIX", ""), "lxqt-", "kf6-", ""):
+        if any((root / "menus" / (prefix + "applications.menu")).is_file() for root in roots):
+            os.environ["XDG_MENU_PREFIX"] = prefix
+            break
+    os.environ.setdefault("QT_LINUX_ACCESSIBILITY_ALWAYS_ON", "1")
+    os.execvp("pcmanfm-qt", ["pcmanfm-qt", "-p", "tahoe", *style, "-n", "--", *paths])

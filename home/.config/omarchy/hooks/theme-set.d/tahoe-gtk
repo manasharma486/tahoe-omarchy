@@ -1,0 +1,3 @@
+#!/bin/bash
+# Omarchy passes the selected theme slug as the first argument.
+exec "$HOME/.local/share/tahoe/gtk-apply" "$@"

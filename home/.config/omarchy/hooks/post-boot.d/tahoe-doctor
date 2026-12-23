@@ -1,0 +1,8 @@
+#!/bin/bash
+# After login: the same check as after an update. tahoe-shell is started by
+# Hyprland's autostart at about the same time, so it gets a moment to come up
+# before it is judged (and restarted if it did not).
+[[ -x $HOME/.local/bin/tahoe-doctor ]] || exit 0
+mkdir -p "${XDG_STATE_HOME:-$HOME/.local/state}/tahoe"
+"$HOME/.local/bin/tahoe-doctor" --notify --wait 20 >"${XDG_STATE_HOME:-$HOME/.local/state}/tahoe/doctor.log" 2>&1
+exit 0

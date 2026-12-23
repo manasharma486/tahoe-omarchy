@@ -1,0 +1,1 @@
+{"schemaVersion":1,"id":"madn.menubar","name":"Tahoe menu bar","author":"madn","version":"1.0.0","description":"Desktop menus and active-window controls","kinds":["bar-widget"],"entryPoints":{"barWidget":"BarWidget.qml"},"barWidget":{"displayName":"Tahoe menus","description":"Desktop menus","category":"Desktop","allowMultiple":false,"defaultSection":"left"}}

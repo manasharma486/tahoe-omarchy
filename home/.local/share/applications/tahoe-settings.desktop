@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=System Settings
+GenericName=Settings
+Icon=preferences-system
+Exec=@TAHOE_HOME@/.local/bin/tahoe-shell settings
+StartupWMClass=tahoe-settings
+Categories=Settings;

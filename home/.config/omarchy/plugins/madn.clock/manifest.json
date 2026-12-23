@@ -1,0 +1,11 @@
+{
+  "schemaVersion": 1,
+  "id": "madn.clock",
+  "name": "Tahoe clock",
+  "version": "1.0.0",
+  "author": "madn",
+  "description": "Date and time in a proportional font, with the calendar popup",
+  "kinds": ["bar-widget"],
+  "entryPoints": { "barWidget": "BarWidget.qml" },
+  "barWidget": { "displayName": "Tahoe clock", "description": "Date and time in a proportional font", "category": "Time", "allowMultiple": false, "defaultSection": "right" }
+}

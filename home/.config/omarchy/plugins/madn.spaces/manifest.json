@@ -1,0 +1,310 @@
+{
+  "schemaVersion": 1,
+  "id": "madn.spaces",
+  "name": "Tahoe Spaces",
+  "version": "2.2.0",
+  "author": "Cyperx",
+  "description": "Compact glass workspace switcher adapted from Cyperx Spaces 2.2.0",
+  "kinds": [
+    "bar-widget"
+  ],
+  "entryPoints": {
+    "barWidget": "Spaces.qml"
+  },
+  "barWidget": {
+    "displayName": "Tahoe Spaces",
+    "description": "Compact glass workspace switcher adapted from Cyperx Spaces 2.2.0",
+    "category": "Compositor",
+    "allowMultiple": false,
+    "defaultSection": "left",
+    "defaults": {},
+    "schema": [
+      {
+        "key": "showIcons",
+        "type": "bool",
+        "label": "Show app icons",
+        "default": true
+      },
+      {
+        "key": "showApps",
+        "type": "enum",
+        "label": "Show icons on",
+        "options": [
+          "all",
+          "active",
+          "hover",
+          "hoverOnly"
+        ],
+        "default": "active"
+      },
+      {
+        "key": "iconStyle",
+        "type": "enum",
+        "label": "Icon style",
+        "options": [
+          "color",
+          "mono"
+        ],
+        "default": "mono"
+      },
+      {
+        "key": "activeStyle",
+        "type": "enum",
+        "label": "Active workspace style",
+        "options": [
+          "subtle",
+          "solid",
+          "accent"
+        ],
+        "default": "subtle"
+      },
+      {
+        "key": "pillBackground",
+        "type": "bool",
+        "label": "Pill background",
+        "default": true
+      },
+      {
+        "key": "labelStyle",
+        "type": "enum",
+        "label": "Workspace label",
+        "options": [
+          "number",
+          "key",
+          "both",
+          "glyph",
+          "none"
+        ],
+        "default": "number"
+      },
+      {
+        "key": "iconSize",
+        "type": "int",
+        "label": "Icon size",
+        "min": 12,
+        "max": 24,
+        "default": 14
+      },
+      {
+        "key": "maxIcons",
+        "type": "int",
+        "label": "Max icons per workspace",
+        "min": 1,
+        "max": 20,
+        "default": 3
+      },
+      {
+        "key": "persistentWorkspaces",
+        "type": "int",
+        "label": "Always show workspaces",
+        "min": 0,
+        "max": 10,
+        "default": 0
+      },
+      {
+        "key": "groupApps",
+        "type": "bool",
+        "label": "Group windows by app",
+        "default": false
+      },
+      {
+        "key": "dimUnfocused",
+        "type": "bool",
+        "label": "Dim unfocused windows",
+        "default": true
+      },
+      {
+        "key": "focusedTitle",
+        "type": "bool",
+        "label": "Show focused window title",
+        "default": false
+      },
+      {
+        "key": "titleLength",
+        "type": "int",
+        "label": "Title length",
+        "min": 8,
+        "max": 60,
+        "default": 24
+      },
+      {
+        "key": "hideEmpty",
+        "type": "bool",
+        "label": "Hide empty workspaces",
+        "default": false
+      },
+      {
+        "key": "perMonitor",
+        "type": "bool",
+        "label": "Only this monitor's workspaces",
+        "default": false
+      },
+      {
+        "key": "showSpecial",
+        "type": "bool",
+        "label": "Show scratchpad",
+        "default": true
+      },
+      {
+        "key": "scrollSwitch",
+        "type": "bool",
+        "label": "Scroll to switch workspaces",
+        "default": true
+      },
+      {
+        "key": "reverseScroll",
+        "type": "bool",
+        "label": "Reverse scroll direction",
+        "default": false
+      },
+      {
+        "key": "animations",
+        "type": "bool",
+        "label": "Animations",
+        "default": true
+      },
+      {
+        "key": "animationSpeed",
+        "type": "enum",
+        "label": "Animation speed",
+        "options": [
+          "slow",
+          "normal",
+          "fast"
+        ],
+        "default": "normal"
+      },
+      {
+        "key": "middleClickClose",
+        "type": "bool",
+        "label": "Middle-click icon closes window",
+        "default": false
+      },
+      {
+        "key": "activeClick",
+        "type": "enum",
+        "label": "Clicking the active workspace",
+        "options": [
+          "none",
+          "previous"
+        ],
+        "default": "none"
+      },
+      {
+        "key": "urgentHighlight",
+        "type": "bool",
+        "label": "Highlight urgent windows",
+        "default": true
+      },
+      {
+        "key": "tooltips",
+        "type": "bool",
+        "label": "Tooltips",
+        "default": true
+      },
+      {
+        "key": "keyTooltips",
+        "type": "bool",
+        "label": "Shortcut tooltips",
+        "default": true
+      },
+      {
+        "key": "density",
+        "type": "enum",
+        "label": "Density",
+        "options": [
+          "compact",
+          "normal",
+          "roomy"
+        ],
+        "default": "compact"
+      },
+      {
+        "key": "settingsButton",
+        "type": "enum",
+        "label": "Settings button",
+        "options": [
+          "hover",
+          "always",
+          "never"
+        ],
+        "default": "never"
+      },
+      {
+        "key": "previews",
+        "type": "bool",
+        "label": "Workspace previews",
+        "default": true
+      },
+      {
+        "key": "previewSize",
+        "type": "enum",
+        "label": "Preview size",
+        "options": [
+          "small",
+          "medium",
+          "large"
+        ],
+        "default": "medium"
+      },
+      {
+        "key": "previewLive",
+        "type": "bool",
+        "label": "Live video in previews",
+        "default": true
+      },
+      {
+        "key": "agentStatus",
+        "type": "bool",
+        "label": "Agent status",
+        "default": false
+      },
+      {
+        "key": "herdrAgents",
+        "type": "bool",
+        "label": "Herdr agents",
+        "default": true
+      },
+      {
+        "key": "agentChip",
+        "type": "enum",
+        "label": "Agents chip",
+        "options": [
+          "auto",
+          "always",
+          "never"
+        ],
+        "default": "auto"
+      },
+      {
+        "key": "agentDetails",
+        "type": "bool",
+        "label": "Agent details",
+        "default": true
+      },
+      {
+        "key": "agentNotify",
+        "type": "enum",
+        "label": "Agent notifications",
+        "options": [
+          "off",
+          "blocked",
+          "all"
+        ],
+        "default": "blocked"
+      },
+      {
+        "key": "agentMute",
+        "type": "bool",
+        "label": "Mute agent notifications",
+        "default": false
+      },
+      {
+        "key": "demo",
+        "type": "bool",
+        "label": "Demo agents (for screenshots)",
+        "default": false
+      }
+    ]
+  }
+}

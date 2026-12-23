@@ -1,0 +1,84 @@
+{
+  "bar": {
+    "background": "none",
+    "layout": {
+      "center": [],
+      "centerBegin": [],
+      "centerEnd": [],
+      "left": [
+        {
+          "id": "madn.apple"
+        },
+        {
+          "id": "madn.layout"
+        },
+        {
+          "id": "madn.spaces"
+        },
+        {
+          "id": "madn.menubar"
+        }
+      ],
+      "right": [
+        {
+          "id": "omarchy.indicators",
+          "items": [
+            "ScreenRecording"
+          ]
+        },
+        {
+          "id": "omarchy.tray"
+        },
+        {
+          "id": "omarchy.audio"
+        },
+        {
+          "id": "madn.battery"
+        },
+        {
+          "id": "omarchy.network"
+        },
+        {
+          "id": "madn.controls"
+        },
+        {
+          "format": "ddd d MMM  h:mm AP",
+          "id": "madn.clock"
+        }
+      ],
+      "tray": [
+        {
+          "id": "omarchy.bluetooth"
+        },
+        {
+          "id": "omarchy.monitor"
+        },
+        {
+          "id": "io.github.6-nine.plugin-manager"
+        }
+      ]
+    },
+    "position": "top"
+  },
+  "disabledPlugins": [
+    "omarchy.dock"
+  ],
+  "dock": {
+    "background": "glassy",
+    "pinned": [
+      "madn-finder"
+    ],
+    "position": "bottom",
+    "visibility": "always"
+  },
+  "idle": {
+    "lock": 300,
+    "screensaver": 150
+  },
+  "plugins": [
+    {
+      "id": "madn.tahoedock"
+    }
+  ],
+  "version": 1
+}

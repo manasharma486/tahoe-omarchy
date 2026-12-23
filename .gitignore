@@ -1,0 +1,12 @@
+*.bak
+*.bak.*
+__pycache__/
+*.lock
+.tahoe-stage-*/
+*.pyc
+*.log
+*.cache
+home/.config/tahoe/core/
+home/.config/gtk-3.0/bookmarks
+home/.config/pcmanfm-qt/tahoe/recent-files.conf
+/dist/

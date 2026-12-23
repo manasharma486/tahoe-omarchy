@@ -1,0 +1,11 @@
+{
+  "schemaVersion": 1,
+  "id": "madn.battery",
+  "name": "Tahoe battery",
+  "version": "1.0.0",
+  "author": "madn",
+  "description": "Battery level in a proportional font, with the power panel",
+  "kinds": ["bar-widget"],
+  "entryPoints": { "barWidget": "BarWidget.qml" },
+  "barWidget": { "displayName": "Tahoe battery", "description": "Battery level in a proportional font", "category": "System", "allowMultiple": false, "defaultSection": "right" }
+}

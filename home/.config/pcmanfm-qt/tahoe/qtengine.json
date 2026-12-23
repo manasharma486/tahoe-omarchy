@@ -1,0 +1,21 @@
+{
+  "theme": {
+    "colorScheme": "@TAHOE_HOME@/.config/pcmanfm-qt/tahoe/qtengine.colors",
+    "iconTheme": "WhiteSur",
+    "style": "Fusion",
+    "quickStyle": "Fusion",
+    "font": {
+      "family": "Inter",
+      "size": 10
+    },
+    "fontFixed": {
+      "family": "monospace",
+      "size": 10
+    }
+  },
+  "misc": {
+    "singleClickActivate": false,
+    "menusHaveIcons": false,
+    "dialogTheme": "xdgdesktopportal"
+  }
+}

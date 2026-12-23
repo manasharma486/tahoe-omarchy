@@ -1,0 +1,94 @@
+tahoe-shell
+===========
+
+tahoe-shell (this directory) is free software, distributed under the GNU
+General Public License, version 3 or (at your option) any later version.
+See licenses/LICENSE.
+
+Parts of it are derived from lickintosh, a macOS-Tahoe-style shell for
+Quickshell and Hyprland, which is licensed GPL-3.0-or-later. The lickintosh
+files were copied on 2026-12-23 and MODIFIED on that date for tahoe-shell.
+Each derived QML file says so in a comment at its top. lickintosh itself
+carries code from other projects; their notices are kept unchanged in
+licenses/THIRD_PARTY_LICENSES/ (MacShell, MIT; OverShifted/LiquidGlass, MIT;
+MacTahoe Liquid KDE, GPL-3.0).
+
+Derived from lickintosh (path here <- path in lickintosh's src/), modified:
+
+  services/AlarmState.qml
+  services/BatteryHealthState.qml
+  services/BatteryHistoryState.qml
+  services/BluetoothState.qml
+  services/CalendarState.qml
+  services/DesktopFiles.qml
+  services/GameMode.qml
+  services/GeneralState.qml
+  services/I18n.qml
+  services/IconResolver.qml
+  services/KeepAwake.qml
+  services/LyricsState.qml
+  services/MediaCaptureState.qml
+  services/MonitorState.qml
+  services/MprisState.qml
+  services/NetworkManager.qml
+  services/NightShift.qml
+  services/NotchState.qml
+  services/NotesState.qml
+  services/PomodoroState.qml
+  services/QuoteState.qml
+  services/ResourcesState.qml
+  services/SettingsLauncher.qml
+  services/ShellConfig.qml
+  services/ShellMotion.qml
+  services/StopwatchState.qml
+  services/TasksState.qml
+  services/Theme.qml
+  services/TimerState.qml
+  services/WeatherState.qml
+  services/WidgetRegistry.qml
+  services/WidgetState.qml
+  services/WorkspaceWatcher.qml
+  components/CFClippingRect.qml
+  components/CFSlider.qml
+  components/CFSwitch.qml
+  components/CFText.qml
+  components/CFVI.qml
+  components/GalleryFrame.qml
+  components/MarqueeText.qml
+  components/PageLoader.qml
+  components/PlayerArt.qml
+  components/PlayerBtn.qml
+  components/PlayerGlyph.qml
+  components/Presence.qml
+  components/WeatherIconGlyph.qml
+  components/WindowControls.qml
+  components/glass/BoxGlass.qml
+  components/glass/GlassRegistry.qml
+  components/glass/GlassRim.qml
+
+  assets/icons/**     <- assets/icons/ (unchanged; devices/mbp14.2.svg left out)
+  assets/i18n/*.json  <- assets/i18n/ (unchanged)
+  assets/shaders/{cliprect.frag,grxframe.frag,grxframe.vert}.qsb
+                      <- assets/shaders/ (unchanged, compiled shaders)
+  tools/battery-history/collect.sh
+                      <- tools/battery-history/collect.sh (output path changed)
+
+What "modified" means, in short (DEV.md lists it per file):
+  - everything that changed the system was removed: GTK/dconf/qt6ct/kdeglobals
+    writes, `hyprctl eval` and `hyprctl reload`, power-profile switching,
+    the monitor layout writer, the process energy sampler;
+  - the capture-based glass (screen capture, refraction shaders, the Hyprland
+    plugin scene) was removed; surfaces are flat and Hyprland blurs them;
+  - light/dark mode and the accent colour follow the Omarchy theme;
+  - the SF font family names were replaced by properties of Theme (Inter);
+  - state moved from ~/.config/lickintosh to ~/.config/tahoe and ~/.cache/tahoe.
+
+Written for tahoe-shell, not derived (same licence):
+  shell.qml, settings.qml, core/*.qml, modules/*/ placeholders,
+  services/NotifService.qml and components/glass/GlassBackdrop.qml (these two
+  keep the names of the lickintosh types they stand in for, nothing else),
+  tools/dev, DEV.md.
+
+Not taken from lickintosh: its fonts (Apple SF), cursor theme, wallpapers,
+Hyprland plugin, installer, bar, dock, lock screen, OSD, notification server,
+system tray, Spotlight and AI assistant.

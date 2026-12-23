@@ -1,0 +1,8 @@
+#!/bin/bash
+# After an Omarchy update: check that the Tahoe desktop survived it (tahoe-shell,
+# the Hyprland blocks, the madn.* plugins and the Omarchy files they lean on).
+# Repairs what is safe, and sends one notification if anything is still wrong.
+[[ -x $HOME/.local/bin/tahoe-doctor ]] || exit 0
+mkdir -p "${XDG_STATE_HOME:-$HOME/.local/state}/tahoe"
+"$HOME/.local/bin/tahoe-doctor" --notify >"${XDG_STATE_HOME:-$HOME/.local/state}/tahoe/doctor.log" 2>&1
+exit 0

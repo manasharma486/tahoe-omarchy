@@ -1,0 +1,198 @@
+#!/bin/bash
+# Data for Spotlight's extra sources (Search.qml). Every mode fails soft: on any
+# problem it prints nothing and the source is simply absent.
+#
+#   spotlight-sources actions      names of the system actions usable right now
+#   spotlight-sources clipboard    Omarchy's clipboard history, cut down, as JSON
+#   spotlight-sources home         dock pins ("pin <id>") and recently used files
+#                                  that still exist, newest first ("file <path>")
+#   spotlight-sources clip-copy text <index> <key>
+#   spotlight-sources clip-copy image <mime> <path>
+#   spotlight-sources overview <toggle|groups>
+#                                  show the Tahoe shell's overview, or the classic
+#                                  window spread when the shell does not answer
+#
+# Environment:
+#   TAHOE_OMARCHY_STATE  Omarchy's state directory (default: omarchy under
+#                        XDG_STATE_HOME)
+#   TAHOE_SHELL_DIR      the Tahoe shell's config directory (default: tahoe/shell
+#                        under XDG_DATA_HOME)
+set -u
+state="${TAHOE_OMARCHY_STATE:-${XDG_STATE_HOME:-$HOME/.local/state}/omarchy}"
+# Omarchy's clipboard plugin keeps its history here. It is that plugin's own
+# file, not a public interface, so it is only ever read, and read defensively.
+history="$state/clipboard-history.json"
+images="$state/clipboard-images"
+have() { command -v "$1" >/dev/null 2>&1; }
+
+case "${1:-}" in
+actions)
+  have omarchy-system-lock && echo lock
+  have omarchy-system && printf '%s\n' restart shutdown logout
+  # The same test Omarchy's own system menu applies to its Suspend entry.
+  if have systemctl && ! omarchy-toggle-enabled suspend-off 2>/dev/null && ! omarchy-sleep-disabled 2>/dev/null; then
+    echo sleep
+  fi
+  have omarchy-capture-screenshot && printf '%s\n' shot-area shot-full
+  if have omarchy-capture-screenrecording; then
+    echo record
+    omarchy-capture-screenrecording --status >/dev/null 2>&1 && echo state:recording
+  fi
+  if have omarchy-toggle-nightlight; then
+    echo nightlight
+    [[ $(omarchy-toggle-nightlight --status 2>/dev/null) == *'"enabled":true'* ]] && echo state:nightlight
+  fi
+  if have omarchy-toggle-notification-silencing && have omarchy-shell; then
+    echo dnd
+    [[ $(timeout 2s omarchy-shell notifications isDnd 2>/dev/null) == on ]] && echo state:dnd
+  fi
+  have gio && echo trash
+  have hyprpicker && echo picker
+  have tahoe-quicklook && echo quicklook
+  # The overview mode below falls back to the window spread, so either will do.
+  if have tahoe-shell || have desktop-search; then
+    echo overview
+  fi
+  have desktop-search && echo windows
+  if have tahoe-shell; then
+    printf '%s\n' settings weather
+    # The notification centre, the widget gallery and the window groups answer
+    # only while the Tahoe shell is running with those modules loaded.
+    shell_dir="$HOME/.local/share/tahoe/shell"
+    if [[ -n ${TAHOE_SHELL_DIR:-} ]]; then
+      shell_dir=$TAHOE_SHELL_DIR
+    elif [[ ${XDG_DATA_HOME:-} == /* && -f $XDG_DATA_HOME/tahoe/shell/shell.qml ]]; then
+      shell_dir="$XDG_DATA_HOME/tahoe/shell"
+    fi
+    targets=$(timeout 2s qs -p "$shell_dir" ipc --any-display show 2>/dev/null)
+    grep -qx 'target notifcenter' <<<"$targets" && echo notifcenter
+    grep -qx 'target desktop' <<<"$targets" && echo widgets
+    grep -qx 'target overview' <<<"$targets" && echo groups
+  fi
+  exit 0
+  ;;
+
+overview)
+  # Only these two words are ever passed on.
+  case "${2:-}" in
+    toggle|groups) fn=$2 ;;
+    *) exit 0 ;;
+  esac
+  if have tahoe-shell; then
+    # Quickshell can exit 0 for a missing handler, so the reply counts too.
+    if reply=$(tahoe-shell ipc overview "$fn" 2>&1); then
+      case "$reply" in
+        "Target not found"*|"Function not found"*) ;;
+        *) exit 0 ;;
+      esac
+    fi
+  fi
+  if have desktop-search; then
+    exec desktop-search windows
+  fi
+  exit 0
+  ;;
+
+clipboard)
+  have jq || exit 0
+  [[ -f $history && -r $history ]] || exit 0
+  # k identifies a text entry (length and code point sum) so clip-copy can
+  # check it is copying the entry that was shown.
+  jq -c '
+    if type != "array" then empty else
+    [ to_entries[] | .key as $i | .value
+      | if type == "string" then {type: "text", text: .} else . end
+      | select(type == "object")
+      | if (.type // .kind) == "text" and (.text | type) == "string" and (.text | test("\\S")) then
+          {i: $i, y: "t", n: (.text | length), k: "\(.text | length):\(.text | explode | add)", t: .text[0:600]}
+        elif (.type // .kind) == "image" and (.path | type) == "string" then
+          {i: $i, y: "i", p: .path, m: (.mime // "image/png"), w: ((.capturedAt // "") | tostring)}
+        else empty end
+    ] | .[0:300] end' "$history" 2>/dev/null
+  exit 0
+  ;;
+
+clip-copy)
+  have wl-copy || exit 0
+  if [[ ${2:-} == text ]]; then
+    index=${3:-} key=${4:-}
+    [[ $index =~ ^[0-9]+$ && -n $key && -r $history ]] || exit 0
+    # The entry at the index it had when listed, or wherever it has moved to.
+    text=$(jq -ce --argjson i "$index" --arg k "$key" '
+      def key: "\(length):\(explode | add)";
+      [ .[] | if type == "string" then . elif type == "object" then (.text // empty) else empty end | select(type == "string") ] as $all
+      | ( .[$i] | if type == "object" then .text else . end ) as $at
+      | if ($at | type) == "string" and ($at | key) == $k then $at
+        else ( [ $all[] | select(key == $k) ][0] // empty ) end' "$history" 2>/dev/null) || exit 0
+    jq -rj '.' <<<"$text" | wl-copy
+  elif [[ ${2:-} == image ]]; then
+    mime=${3:-} path=${4:-}
+    [[ $mime == image/* && $path == "$images"/* && $path != *..* && -f $path && -r $path ]] || exit 0
+    wl-copy --type "$mime" <"$path"
+  fi
+  exit 0
+  ;;
+
+home)
+  # Omarchy may keep its configuration in the default root even if
+  # applications use a custom XDG directory.
+  config="${XDG_CONFIG_HOME:-$HOME/.config}/omarchy/shell.json"
+  [[ $config == /* && -r $config ]] || config="$HOME/.config/omarchy/shell.json"
+  # Pins: the first 50, short strings without control characters only.
+  have jq && jq -r '
+    (.dock.pinned // [])
+    | if type == "array" then .[0:50][] else empty end
+    | select(type == "string")
+    | select(length <= 256)
+    | select([explode[] | select(. < 32 or (. >= 127 and . < 160))] | length == 0)
+    | "pin " + .' \
+    "$config" 2>/dev/null
+  file="${XDG_DATA_HOME:-$HOME/.local/share}/recently-used.xbel"
+  # Use Omarchy's system Python just as the other Tahoe helpers do. The
+  # user's Python version manager can depend on the active project.
+  [[ -f $file && -r $file && -x /usr/bin/python3 ]] || exit 0
+  /usr/bin/python3 -I - "$file" <<'PY' 2>/dev/null
+import os, sys
+from urllib.parse import unquote, urlparse
+from xml.etree import ElementTree
+
+try:
+    root = ElementTree.parse(sys.argv[1]).getroot()
+except Exception:
+    sys.exit(0)
+seen, found = set(), []
+for mark in root.iter("bookmark"):
+    href = mark.get("href") or ""
+    if not href.startswith("file://"):
+        continue
+    path = unquote(urlparse(href).path)
+    when = max(mark.get("modified") or "", mark.get("visited") or "", mark.get("added") or "")
+    if path and path not in seen:
+        seen.add(path)
+        found.append((when, path))
+found.sort(reverse=True)
+shown = 0
+for when, path in found:
+    # One path per line: nothing with a control character, nothing overlong.
+    if len(path) > 4096:
+        continue
+    if any(ord(c) < 32 or 127 <= ord(c) < 160 for c in path):
+        continue
+    try:
+        if not os.path.isfile(path):
+            continue
+        line = b"file " + os.fsencode(path) + b"\n"
+    except (OSError, ValueError):
+        continue
+    if len(line) > 4096 + 6:
+        continue
+    sys.stdout.buffer.write(line)
+    shown += 1
+    if shown >= 12:
+        break
+sys.stdout.buffer.flush()
+PY
+  exit 0
+  ;;
+esac
+exit 0

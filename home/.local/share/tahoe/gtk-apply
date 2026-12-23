@@ -1,0 +1,62 @@
+#!/bin/bash
+# Only follow the active Tahoe variant. A hook may arrive late after rapid changes.
+set -euo pipefail
+state=$HOME/.local/state
+config=${XDG_CONFIG_HOME:-$HOME/.config}
+data=${XDG_DATA_HOME:-$HOME/.local/share}
+[[ $config == /* ]] || config=$HOME/.config
+[[ $data == /* ]] || data=$HOME/.local/share
+current=$state/omarchy/current/theme.name
+[[ -r $current ]] || exit 0
+theme=$(<"$current")
+[[ -z ${1:-} || $1 == "$theme" ]] || exit 0
+case $theme in
+  tahoe)       gtk=WhiteSur-Dark; scheme=prefer-dark ;;
+  tahoe-light)
+    gtk=Adwaita
+    for dir in "$HOME/.themes" "$data/themes" /usr/share/themes; do
+      if [[ -f $dir/WhiteSur-Light/gtk-3.0/gtk.css ]]; then
+        gtk=WhiteSur-Light
+        break
+      fi
+    done
+    scheme=prefer-light ;;
+  *) exit 0 ;;
+esac
+
+# Libadwaita reads GTK4 overrides even on light themes. Park only the exact
+# WhiteSur-Dark links the installer creates. Never replace local overrides.
+park=$state/tahoe/gtk4-dark
+for name in gtk.css gtk-dark.css assets windows-assets; do
+  link=$config/gtk-4.0/$name
+  dark=$HOME/.themes/WhiteSur-Dark/libadwaita/$name
+  if [[ $theme == tahoe-light && -L $link && $(readlink "$link") == "$dark" ]]; then
+    mkdir -p "$park"
+    if [[ -L $park/$name && $(readlink "$park/$name") == "$dark" ]]; then
+      # A reinstall recreated an already parked link.
+      unlink "$link"
+    else
+      mv -nT "$link" "$park/$name"
+    fi
+  elif [[ $theme == tahoe && -L $park/$name && $(readlink "$park/$name") == "$dark" &&
+          ! -L $link && ! -e $link && -e $dark ]]; then
+    mkdir -p "${link%/*}"
+    mv -nT "$park/$name" "$link"
+  fi
+done
+
+i=org.gnome.desktop.interface
+gsettings set "$i" color-scheme "$scheme"
+gsettings set "$i" gtk-theme "$gtk"
+gsettings set "$i" icon-theme WhiteSur
+gsettings set "$i" cursor-theme WhiteSur-cursors
+gsettings set "$i" font-name 'Inter 10'
+gsettings set "$i" document-font-name 'Inter 11'
+qt=$config/qtengine/config.json
+if [[ -f $qt ]] && ! jq -e '.theme.iconTheme == "WhiteSur"' "$qt" >/dev/null; then
+  qt=$(realpath "$qt")
+  tmp=$(mktemp "$qt.XXXXXX")
+  trap 'rm -f "$tmp"' EXIT
+  jq '.theme.iconTheme = "WhiteSur"' "$qt" >"$tmp"
+  mv "$tmp" "$qt"
+fi

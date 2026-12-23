@@ -1,0 +1,426 @@
+#!/usr/bin/env bash
+# tahoe-doctor: health check for the Tahoe desktop, with two safe repairs.
+#
+# Prints "ok" or "FAIL" per check and exits non-zero if any check still fails.
+# Never asks anything. Meant for Omarchy's post-update and post-boot hooks, and
+# for running by hand after something looks wrong.
+#
+#   tahoe-doctor              check, repair what is safe to repair
+#   tahoe-doctor --notify     also send ONE desktop notification listing the
+#                             failures (nothing when everything is ok)
+#   tahoe-doctor --no-repair  report only
+#   tahoe-doctor --wait N     first give tahoe-shell up to N seconds to come up
+#                             (used at boot, where it may still be starting)
+#
+# It repairs exactly two things: a missing tahoe-shell autostart line, and a
+# tahoe-shell that is not running or not answering. Everything else is only
+# reported: the fix needs a person or an agent to look at it.
+set -u
+
+NOTIFY=0 REPAIR=1 WAIT=0
+while (( $# )); do
+  case $1 in
+    --notify)    NOTIFY=1 ;;
+    --no-repair) REPAIR=0 ;;
+    --wait)      [[ ${2:-} =~ ^[0-9]{1,3}$ ]] || { echo "--wait needs 0–999 seconds" >&2; exit 2; }
+                 shift; WAIT=$((10#$1)) ;;
+    -h|--help)   sed -n '2,17p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    *) echo "tahoe-doctor: unknown option $1" >&2; exit 2 ;;
+  esac
+  shift
+done
+
+PATH="$HOME/.local/bin:/usr/local/bin:/usr/bin:/bin:$PATH"
+export PATH
+OMARCHY_PATH="${OMARCHY_PATH:-/usr/share/omarchy}"
+export OMARCHY_PATH
+RUNTIME="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
+HYPR="$HOME/.config/hypr"
+DATA="$HOME/.local/share"
+[[ ${XDG_DATA_HOME:-} == /* ]] && DATA=$XDG_DATA_HOME
+TAHOE_DATA="$HOME/.local/share/tahoe"
+[[ -f $DATA/tahoe/shell/shell.qml ]] && TAHOE_DATA=$DATA/tahoe
+SHELL_DIR="${TAHOE_SHELL_DIR:-$TAHOE_DATA/shell}"
+PREFS="$HOME/.config/tahoe"
+if [[ ${XDG_CONFIG_HOME:-} == /* && ( -f $XDG_CONFIG_HOME/tahoe/shell-config.json || -d $XDG_CONFIG_HOME/tahoe/core ) ]]; then
+  PREFS=$XDG_CONFIG_HOME/tahoe
+fi
+PREFS=${TAHOE_CONFIG_DIR:-$PREFS}
+PLUGINS="$HOME/.config/omarchy/plugins"
+OSTATE="$HOME/.local/state/omarchy"
+AUTOSTART_LINE='o.launch_on_start("tahoe-shell start")'
+
+# Bound calls across IPC and DBus. Never include untrusted replies in a notification.
+probe() { timeout -k 1 3 "$@" 2>/dev/null; }
+notice() { printf 'note  %s\n' "$1"; }
+FAILS=()
+SKIPS=0
+ok()    { printf 'ok    %s\n' "$1"; }
+fail()  { printf 'FAIL  %s\n' "$1${2:+: $2}"; FAILS+=("$1${2:+: $2}"); }
+fixed() { printf 'fixed %s\n' "$1"; }
+skip()  { (( ++SKIPS )); printf 'skip  %s\n' "$1${2:+: $2}"; }
+
+# Reach the session when started from outside it (a timer, ssh).
+sock="${WAYLAND_DISPLAY:-}"
+[[ $sock == /* ]] || sock="$RUNTIME/$sock"
+if [[ -z ${WAYLAND_DISPLAY:-} || ! -S $sock ]]; then
+  sock=$(ls -t "$RUNTIME"/wayland-[0-9]* 2>/dev/null | grep -v '\.lock$' | head -n1)
+  [[ -n $sock ]] && export WAYLAND_DISPLAY="${sock##*/}"
+fi
+if [[ -z ${HYPRLAND_INSTANCE_SIGNATURE:-} || ! -S $RUNTIME/hypr/$HYPRLAND_INSTANCE_SIGNATURE/.socket.sock ]]; then
+  for socket in "$RUNTIME"/hypr/*/.socket.sock; do
+    [[ -S $socket ]] || continue
+    candidate=${socket%/*}
+    if probe env HYPRLAND_INSTANCE_SIGNATURE="${candidate##*/}" hyprctl version >/dev/null; then
+      export HYPRLAND_INSTANCE_SIGNATURE="${candidate##*/}"
+      break
+    fi
+  done
+fi
+SESSION=0
+if probe hyprctl version >/dev/null; then
+  SESSION=1
+elif [[ -n ${HYPRLAND_INSTANCE_SIGNATURE:-} ]]; then
+  fail "Hyprland session" "compositor is unreachable or timed out"
+fi
+
+# ---- Quickshell -------------------------------------------------------------
+if command -v qs >/dev/null 2>&1; then
+  ver=$(probe qs --version | head -n1)
+  if [[ $ver =~ ([0-9]+)\.([0-9]+)\.([0-9]+) ]]; then
+    # Written against 0.3.x; an older one lacks APIs the shell uses.
+    if (( BASH_REMATCH[1] > 0 || BASH_REMATCH[2] >= 3 )); then
+      ok "quickshell present (${BASH_REMATCH[0]})"
+    else
+      fail "quickshell version" "${BASH_REMATCH[0]} is older than 0.3"
+    fi
+  else
+    fail "quickshell version" "cannot read it"
+  fi
+else
+  fail "quickshell present" "qs not found in PATH"
+fi
+
+# ---- tahoe-shell ------------------------------------------------------------
+# Validate method registration without calling a method that lists windows,
+# opens a panel, edits state, or reads private notification content.
+has_method() {
+  awk -v target="$1" -v fn="$2" '
+    $1 == "target" { active = ($2 == target) }
+    active && $1 == "function" && index($2, fn "(") == 1 { found = 1 }
+    END { exit !found }' <<<"$methods"
+}
+
+check_switcher() {
+  local marker="" proc="" listing shortcuts
+  if [[ -f $RUNTIME/tahoe-switcher.pid ]]; then
+    marker=$(<"$RUNTIME/tahoe-switcher.pid")
+  fi
+  if [[ $marker =~ ^[1-9][0-9]{0,8}$ && -r /proc/$marker/comm ]]; then
+    proc=$(<"/proc/$marker/comm")
+  fi
+  if [[ $proc =~ ^(qs|quickshell)$ ]] &&
+     listing=$(probe qs list -p "$SHELL_DIR" -j) &&
+     jq -e --argjson pid "$marker" 'any(.[]; .pid == $pid)' <<<"$listing" >/dev/null 2>&1; then
+    ok "switcher PID belongs to this Tahoe shell"
+  else
+    fail "switcher PID" "missing, stale or not the active shell. Restart tahoe-shell"
+  fi
+  if shortcuts=$(probe hyprctl globalshortcuts -j) &&
+     jq -e 'map(.name) as $names | all(["next","prev","commit","cancel"][];
+             . as $key | $names | index("tahoe:switcher-" + $key) != null)' <<<"$shortcuts" >/dev/null 2>&1; then
+    ok "all four Alt+Tab shortcuts registered"
+  else
+    fail "Alt+Tab registration" "check Hyprland global shortcuts and restart tahoe-shell"
+  fi
+  local binds
+  if binds=$(probe hyprctl binds -j) &&
+     jq -e 'any(.[]; .key == "TAB" and .modmask == 8) and any(.[]; .key == "TAB" and .modmask == 9)' <<<"$binds" >/dev/null 2>&1; then
+    ok "Alt+Tab bindings registered"
+  else
+    fail "Alt+Tab bindings" "check hypr/tahoe.lua"
+  fi
+}
+
+check_modules() {
+  local settings="$PREFS/shell-config.json" config='{}'
+  local modules methods item name entry method state expected
+  if [[ -f $settings ]]; then
+    if ! config=$(jq -ce 'select(type == "object") | (if has("modules") then .modules else {} end) | select(type == "object" and all(.[]; type == "boolean"))' "$settings" 2>/dev/null); then
+      fail "Tahoe settings" "check module flags in shell-config.json"
+      return
+    fi
+  fi
+  # Ping can be ready before Quickshell finishes loading the module slots.
+  for _ in 1 2 3 4 5; do
+    modules=$(probe qs -p "$SHELL_DIR" ipc call shell modules) || { modules=""; break; }
+    [[ $modules == *" loading"* ]] || break
+    sleep 0.2
+  done
+  if [[ -z $modules ]] ||
+     ! methods=$(probe qs -p "$SHELL_DIR" ipc show) || ! has_method shell modules; then
+    fail "Tahoe IPC" "missing or outdated module API. Restart tahoe-shell"
+    return
+  fi
+  for item in notch:Notch:toggle desktop:Desktop:selected switcher:Switcher:state notifcenter:NotifCenter:toggle overview:Overview:toggle; do
+    IFS=: read -r name entry method <<<"$item"
+    expected=$(jq -r --arg key "$name" '.[$key] != false' <<<"$config")
+    state=$(awk -v key="$name" '$1 == key && NF == 2 { print $2 }' <<<"$modules")
+    if [[ $expected == false && $state == off ]]; then
+      skip "$name" "disabled in settings"
+      continue
+    fi
+    if [[ ! -r $SHELL_DIR/modules/$name/$entry.qml ]]; then
+      fail "$name module" "source missing"
+    elif [[ $expected == false ]]; then
+      fail "$name module" "disabled in settings but IPC disagrees"
+    elif [[ $state != loaded ]]; then
+      fail "$name module" "expected loaded. Check the shell log and restart tahoe-shell"
+    elif ! has_method "$name" "$method" || { [[ $name == overview ]] && ! has_method overview state; }; then
+      fail "$name IPC" "missing or outdated. Restart tahoe-shell"
+    else
+      ok "$name loaded and IPC registered"
+      [[ $name != switcher ]] || check_switcher
+    fi
+  done
+}
+
+shell_answers() {
+  local reply
+  reply=$(probe qs -p "$SHELL_DIR" ipc call shell ping) && [[ $reply == ok ]]
+}
+
+restart_shell() {
+  timeout -k 1 25 tahoe-shell restart >/dev/null 2>&1 || return 1
+  local cutoff=$((SECONDS + 8))
+  until shell_answers; do
+    (( SECONDS < cutoff )) || return 1
+    sleep 0.25
+  done
+}
+
+if [[ ! -x $HOME/.local/bin/tahoe-shell ]]; then
+  fail "tahoe-shell launcher" "missing or not executable"
+elif [[ ! -f $SHELL_DIR/shell.qml ]]; then
+  fail "tahoe-shell config" "shell.qml is missing"
+elif (( ! SESSION )); then
+  skip "tahoe-shell running" "no Hyprland session"
+else
+  deadline=$((SECONDS + WAIT))
+  ready=0
+  while :; do
+    if shell_answers; then ready=1; break; fi
+    (( SECONDS < deadline )) || break
+    sleep 0.5
+  done
+  if (( ready )); then
+    ok "tahoe-shell running and answering"
+    check_modules
+  elif (( REPAIR )) && restart_shell; then
+    fixed "tahoe-shell was not answering; restarted"
+    check_modules
+  else
+    fail "tahoe-shell running" "not answering IPC. See ~/.local/state/tahoe/shell.log"
+  fi
+fi
+
+for tool in python3 file pcmanfm-qt; do
+  command -v "$tool" >/dev/null || fail "$tool" "required by Finder or Quick Look"
+done
+for tool in pdftoppm ffmpeg; do
+  command -v "$tool" >/dev/null || notice "Optional Quick Look helper unavailable: $tool"
+done
+for helper in tahoe-files tahoe-menu desktop-search tahoe-quicklook; do
+  [[ -x $HOME/.local/bin/$helper ]] || fail "$helper launcher" "missing or not executable"
+done
+for helper in search/find-files search/focus-window search/spotlight-sources gtk-apply; do
+  [[ -x $TAHOE_DATA/$helper ]] || fail "$helper" "missing or not executable"
+done
+for helper in CommandMenu.qml Search.qml finder-selected.py shell/settings.qml shell/quicklook.qml shell/tools/preview.py shell/services/WidgetLayout.js; do
+  [[ -r $TAHOE_DATA/$helper ]] || fail "$helper" "missing or unreadable"
+done
+for helper in post-boot.d/tahoe-doctor post-update.d/tahoe-doctor theme-set.d/tahoe-gtk; do
+  [[ -x $HOME/.config/omarchy/hooks/$helper ]] || fail "$helper" "hook missing"
+done
+for helper in applications/madn-finder.desktop:tahoe-files applications/tahoe-settings.desktop:tahoe-shell file-manager/actions/tahoe-quicklook.desktop:tahoe-quicklook; do
+  grep -Eq "^Exec=.*${helper#*:}([[:space:]\"]|$)" "$DATA/${helper%:*}" 2>/dev/null ||
+    fail "${helper#*:}" "desktop registration missing"
+done
+
+# ---- Hyprland wiring --------------------------------------------------------
+# Lines that are commented out do not count.
+has_line() { grep -v '^[[:space:]]*--' "$1" 2>/dev/null | grep -qF -- "$2"; }
+
+if [[ -f $HYPR/hyprland.lua ]]; then
+  if has_line "$HYPR/hyprland.lua" 'require, "hypr.tahoe")' && has_line "$HYPR/hyprland.lua" 'tahoe.before'; then
+    ok "hyprland.lua: first Tahoe block (tahoe.before)"
+  else
+    fail "hyprland.lua: first Tahoe block (tahoe.before) is gone" "re-apply from ~/macos (./install.sh)"
+  fi
+  if has_line "$HYPR/hyprland.lua" 'tahoe.after()'; then
+    ok "hyprland.lua: last Tahoe block (tahoe.after)"
+  else
+    fail "hyprland.lua: last Tahoe block (tahoe.after) is gone" "re-apply from ~/macos (./install.sh)"
+  fi
+else
+  fail "hyprland.lua" "$HYPR/hyprland.lua is missing"
+fi
+
+if [[ -f $HYPR/tahoe.lua ]]; then
+  if has_line "$HYPR/tahoe.lua" '^tahoe-('; then ok "tahoe.lua: tahoe-shell layer rules"; else fail "tahoe.lua: tahoe-shell layer rules are gone" "panels will not be blurred"; fi
+else
+  fail "tahoe.lua" "$HYPR/tahoe.lua is missing"
+fi
+
+if has_line "$HYPR/autostart.lua" "$AUTOSTART_LINE"; then
+  ok "autostart.lua: tahoe-shell line"
+elif (( REPAIR )); then
+  if [[ -L $HYPR/autostart.lua ]] || { [[ -f $HYPR/autostart.lua ]] && ! cp -p "$HYPR/autostart.lua" "$HYPR/autostart.lua.bak.$(date +%s%N)"; }; then
+    fail "autostart.lua" "custom link or backup unavailable. Add the startup line manually"
+  elif printf '\n-- Tahoe shell (notch, desktop widgets, window switcher, notification centre).\n-- tahoe-doctor puts this line back if it goes missing.\n%s\n' "$AUTOSTART_LINE" >>"$HYPR/autostart.lua" 2>/dev/null; then
+    fixed "autostart.lua: tahoe-shell line was missing; added it again"
+  else
+    fail "autostart.lua: tahoe-shell line" "missing and could not be written"
+  fi
+else
+  fail "autostart.lua: tahoe-shell line" "missing"
+fi
+
+if (( SESSION )); then
+  if errors=$(probe hyprctl configerrors) && [[ -z ${errors//[[:space:]]/} ]]; then
+    ok "hyprctl configerrors is empty"
+  else
+    fail "Hyprland configuration" "inspect hyprctl configerrors locally"
+  fi
+else
+  skip "hyprctl configerrors" "no Hyprland session"
+fi
+
+# The monitor panel only loads saved settings when this switch is enabled.
+if grep -Eq '^[[:space:]]*omarchy_monitor_panel_settings[[:space:]]*=[[:space:]]*false\b' "$HYPR/monitors.lua" 2>/dev/null; then
+  notice "Display panel changes are temporary. Enable omarchy_monitor_panel_settings for persistence."
+elif [[ ! -r $OMARCHY_PATH/default/hypr/monitor-settings.lua ]] || ! command -v omarchy-hyprland-monitor-persist >/dev/null; then
+  fail "display persistence" "Omarchy monitor settings integration missing"
+elif [[ -f ${XDG_STATE_HOME:-$HOME/.local/state}/omarchy/monitors/settings ]] &&
+     ! awk -F '\t' 'NF && (NF < 4 || NF > 5 || $NF == "") { exit 1 }' "${XDG_STATE_HOME:-$HOME/.local/state}/omarchy/monitors/settings" 2>/dev/null; then
+  fail "display persistence" "saved monitor settings are invalid"
+else
+  ok "display panel persistence enabled"
+fi
+
+# The mist is a separate decoration. Require the actual bar to intersect an
+# enabled monitor in logical coordinates, accounting for scale and rotation.
+if [[ -f $OSTATE/toggles/bar-off ]]; then
+  notice "Bar hidden by preference. To show it, run omarchy toggle bar off."
+elif (( SESSION )); then
+  if monitors=$(probe hyprctl monitors -j) && layers=$(probe hyprctl layers -j) &&
+    jq -e --argjson monitors "$monitors" '
+      . as $layers | any($monitors[] | select(.disabled != true);
+        . as $m | (if (($m.transform // 0) % 2) == 1 then [$m.height,$m.width] else [$m.width,$m.height] end) as $size |
+        any($layers[$m.name].levels[]?[]?;
+          .namespace == "omarchy-bar" and .w > 0 and .h > 0 and
+          .x + .w > $m.x and .y + .h > $m.y and
+          .x < $m.x + $size[0]/$m.scale and .y < $m.y + $size[1]/$m.scale))' <<<"$layers" >/dev/null 2>&1; then
+    ok "bar surface on an active display"
+    if jq -e '(.bar.position // "top") != "top"' "$HOME/.config/omarchy/shell.json" >/dev/null 2>&1; then
+      notice "Bar is on a custom edge. For Tahoe's top layout, run omarchy bar position top."
+    fi
+  else
+    fail "bar surface" "missing or outside active displays. Check monitor settings and Omarchy shell"
+  fi
+fi
+
+# ---- Omarchy shell plugins --------------------------------------------------
+required_plugins=(madn.{apple,battery,clock,controls,layout,menubar,spaces,tahoedock})
+for id in "${required_plugins[@]}"; do
+  if [[ ! -f $PLUGINS/$id/manifest.json ]]; then
+    fail "$id" "missing plugin manifest"
+  fi
+done
+if [[ ! -f $HOME/.config/omarchy/shell.json ]]; then
+  fail "shell.json" "~/.config/omarchy/shell.json is missing"
+elif ! command -v jq >/dev/null 2>&1; then
+  fail "shell.json" "jq is not installed, cannot read it"
+elif ! ids=$(jq -r '[.bar.layout[]?[]?.id, .plugins[]?.id] | map(strings) | unique | .[]' "$HOME/.config/omarchy/shell.json" 2>/dev/null); then
+  fail "shell.json" "does not parse as JSON"
+elif (( ! SESSION )); then
+  skip "live plugin registration" "no Hyprland session"
+else
+  list=$(probe omarchy plugin list) || list=""
+  if [[ -z $list ]]; then
+    fail "omarchy plugin list" "printed nothing"
+  else
+    missing=""
+    while IFS= read -r id; do
+      [[ -z $id ]] && continue
+      awk -v id="$id" '$1 == id { found = 1 } END { exit !found }' <<<"$list" 2>/dev/null || missing=yes
+    done <<<"$ids"
+    if [[ -z $missing ]]; then ok "every plugin named in shell.json exists"; else fail "plugins named in shell.json but not installed" "compare shell.json with omarchy plugin list"; fi
+
+    off=""
+    for id in "${required_plugins[@]}"; do
+      awk -v id="$id" '$1 == id && $2 == "enabled" { found = 1 } END { exit !found }' <<<"$list" || off+="$id "
+    done
+    if [[ -z $off ]]; then ok "every madn.* plugin is enabled"; else fail "madn.* plugins not enabled" "${off% }"; fi
+  fi
+fi
+
+# What the madn.* plugins take from Omarchy itself, read out of their sources.
+gone=""
+while IFS= read -r path; do
+  [[ -z $path ]] && continue
+  [[ -e $path ]] || gone+="$path "
+done < <(grep -rhoE --include='*.qml' --include='*.js' '/usr/share/omarchy/[A-Za-z0-9_./-]+' "$PLUGINS"/madn.* 2>/dev/null | sed 's/[.]*$//' | sort -u)
+if [[ -z $gone ]]; then ok "Omarchy files the madn.* plugins import by path exist"; else fail "Omarchy files the madn.* plugins import are gone" "${gone% }"; fi
+
+gone=""
+while IFS= read -r module; do
+  [[ -z $module ]] && continue
+  [[ -d $OMARCHY_PATH/shell/${module//.//} ]] || gone+="qs.$module "
+done < <(grep -rhoE --include='*.qml' '^import qs\.[A-Za-z0-9_.]+' "$PLUGINS"/madn.* 2>/dev/null | sed 's/^import qs\.//' | sort -u)
+if [[ -z $gone ]]; then ok "Omarchy shell modules the madn.* plugins import exist"; else fail "Omarchy shell modules the madn.* plugins import are gone" "${gone% }"; fi
+
+# ---- Omarchy state tahoe-shell reads ---------------------------------------
+colors="$OSTATE/current/theme/colors.toml"
+if [[ ! -f $colors ]]; then
+  fail "Omarchy theme colours" "$colors is missing (tahoe-shell falls back to dark defaults)"
+elif grep -qE '^[[:space:]]*mode[[:space:]]*=[[:space:]]*"(light|dark)"' "$colors" && grep -qE '^[[:space:]]*accent[[:space:]]*=[[:space:]]*"#[0-9a-fA-F]{6}"' "$colors"; then
+  ok "Omarchy theme colours parse (mode, accent)"
+else
+  fail "Omarchy theme colours" "$colors has no usable mode/accent; the format may have changed"
+fi
+
+if [[ -f $OSTATE/current/theme.generation ]]; then
+  ok "Omarchy theme generation file exists"
+else
+  fail "Omarchy theme generation file" "$OSTATE/current/theme.generation is missing; tahoe-shell will not follow theme switches"
+fi
+
+history="$OSTATE/notifications/history.json"
+if [[ ! -f $history ]]; then
+  skip "Omarchy notification history" "no history created yet"
+elif ! command -v jq >/dev/null; then
+  skip "Omarchy notification history" "jq unavailable"
+elif jq -e 'type == "array" and all(.[]; type == "object")' "$history" >/dev/null 2>&1; then
+  if jq -e 'length == 0 or (.[0] | has("summary") and has("ts"))' "$history" >/dev/null 2>&1; then
+    ok "Omarchy notification history parses"
+  else
+    fail "Omarchy notification history" "entries no longer have summary/ts; the format changed"
+  fi
+else
+  fail "Omarchy notification history" "$history is not a JSON array of objects"
+fi
+
+# ---- Summary ----------------------------------------------------------------
+if (( ${#FAILS[@]} == 0 )); then
+  if (( SKIPS )); then echo "No failures ($SKIPS checks skipped)."; else echo "All checks passed."; fi
+  exit 0
+fi
+
+echo "${#FAILS[@]} check(s) failed."
+if (( NOTIFY )) && command -v notify-send >/dev/null 2>&1; then
+  body="Check the desktop configuration locally."
+  probe notify-send -h string:x-canonical-private-synchronous:tahoe-doctor -u critical -a "Tahoe doctor" "Tahoe desktop: ${#FAILS[@]} problem(s)" "$body
+Run tahoe-doctor in a terminal for the full list."
+fi
+exit 1

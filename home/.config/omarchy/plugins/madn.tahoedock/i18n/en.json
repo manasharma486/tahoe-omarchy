@@ -1,0 +1,10 @@
+{
+  "apps": "Apps",
+  "downloads": "Downloads",
+  "trash": "Trash",
+  "open": "Open",
+  "emptyTrash": "Empty Trash",
+  "emptyTrash.confirm": "Empty the Trash?",
+  "emptyTrash.detail": "Its items are erased for good.",
+  "cancel": "Cancel"
+}

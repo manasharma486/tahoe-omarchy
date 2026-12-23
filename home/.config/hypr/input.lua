@@ -1,0 +1,1 @@
+-- Use Omarchy defaults. Local overrides are preserved on install.

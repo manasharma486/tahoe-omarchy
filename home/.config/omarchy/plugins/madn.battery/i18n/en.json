@@ -1,0 +1,7 @@
+{
+  "percent": "%1%",
+  "tooltip.charging": "Battery charging: %1%",
+  "tooltip.full": "Battery charged",
+  "tooltip.battery": "On battery: %1%",
+  "tooltip.plugged": "Plugged in: %1%"
+}

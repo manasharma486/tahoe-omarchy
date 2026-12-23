@@ -1,0 +1,65 @@
+#!/usr/bin/python3 -I
+"""Quick Look for Tahoe. Accept one local file or directory, never clipboard text."""
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+
+base = Path.home() / '.local/share/tahoe'
+data = Path(os.getenv('XDG_DATA_HOME', '')) / 'tahoe'
+if data.is_absolute() and (data / 'shell/quicklook.qml').is_file():
+    base = data
+entry = Path(os.getenv('TAHOE_SHELL_DIR') or base / 'shell') / 'quicklook.qml'
+
+
+def reply(*args):
+    try:
+        result = subprocess.run(args, capture_output=True, timeout=1.2, text=True)
+        if result.returncode == 0:
+            return result.stdout.removesuffix('\n')
+    except (OSError, subprocess.TimeoutExpired, UnicodeError):
+        pass
+    return ''
+
+
+def main():
+    args = sys.argv[1:]
+    if args and args[0] in ('-h', '--help'):
+        print('Usage: tahoe-quicklook [--] [local path]')
+        return
+    if args[:1] == ['--']:
+        args.pop(0)
+    if len(args) > 1:
+        raise SystemExit('Select one file or directory to preview.')
+    call = ('qs', '-p', str(entry), 'ipc', 'call', 'quicklook')
+    if not args and reply(*call, 'close') == 'ok':
+        return
+    path = args[0] if args else ''
+    if not path:
+        # The desktop selection is meaningful only when no app has focus.
+        try:
+            active = json.loads(reply('hyprctl', 'activewindow', '-j'))
+            selected = ''
+            if active == {}:
+                selected = reply('tahoe-shell', 'ipc', 'desktop', 'selected')
+            elif isinstance(active, dict) and active.get('class') == 'pcmanfm-qt' and isinstance(active.get('pid'), int):
+                selected = reply('/usr/bin/python3', '-I', str(base / 'finder-selected.py'), str(active['pid']))
+            if selected.startswith('/') and '\n' not in selected:
+                path = selected
+        except ValueError:
+            pass
+    path = os.path.abspath(path or Path.home())
+    if reply(*call, 'preview', path) == 'ok':
+        return
+    os.environ['TAHOE_PREVIEW_PATH'] = path
+    os.environ['QS_NO_RELOAD_POPUP'] = '1'
+    os.environ['QS_DISABLE_FILE_WATCHER'] = '1'
+    try:
+        os.execvp('qs', ['qs', '-n', '-p', str(entry)])
+    except OSError as exc:
+        raise SystemExit(f'Quick Look could not start Quickshell (qs): {exc.strerror}') from None
+
+
+if __name__ == '__main__':
+    main()

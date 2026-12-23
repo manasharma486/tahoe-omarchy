@@ -1,0 +1,20 @@
+#!/bin/bash
+# desktop-search [windows]: Spotlight style search, or the window spread.
+set -eu
+config="$HOME/.local/share/tahoe/Search.qml"
+if [[ ${XDG_DATA_HOME:-} == /* && -f $XDG_DATA_HOME/tahoe/Search.qml ]]; then
+  config="$XDG_DATA_HOME/tahoe/Search.qml"
+fi
+[[ -f $config ]] || { echo "desktop-search: missing $config" >&2; exit 1; }
+# Hand keyboard focus over from the command menu when switching launchers.
+if [[ -x "$HOME/.local/bin/tahoe-menu" ]]; then
+  "$HOME/.local/bin/tahoe-menu" close >/dev/null 2>&1 || true
+fi
+# Use Quickshell's path lookup directly. A filename is not a pgrep regex.
+if qs -p "$config" ipc call search close >/dev/null 2>&1; then exit 0; fi
+export TAHOE_VIEW="${1:-apps}"
+# Most recently focused first, read before the view takes the keyboard.
+if [[ $TAHOE_VIEW == windows ]]; then
+  export TAHOE_FOCUS_ORDER="$(hyprctl clients -j 2>/dev/null | jq -r '[.[] | select(.focusHistoryID >= 0)] | sort_by(.focusHistoryID) | map(.address) | join(",")' 2>/dev/null || true)"
+fi
+exec qs -n -p "$config"
