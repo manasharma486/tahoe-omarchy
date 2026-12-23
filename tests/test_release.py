@@ -19,6 +19,10 @@ class Release(unittest.TestCase):
         self.icons.mkdir(parents=True)
         for name in release.REQUIRED:
             (self.repo / name).write_text("safe fixture")
+        self.gallery = self.repo / "docs/screenshots"
+        self.gallery.mkdir(parents=True)
+        for name in release.GALLERY:
+            (self.gallery / (name + ".png")).write_bytes(b"reviewed fixture")
         for name in ("extras", "packages", "tests"):
             (self.repo / name).mkdir()
             (self.repo / name / "private").write_text("keep private")
@@ -60,6 +64,25 @@ class Release(unittest.TestCase):
         self.assertNotIn("tests/overview/private.png", entries)
         (fixture / "shell.qml").unlink()
         (fixture / "shell.qml").symlink_to("MockHyprland.qml")
+        with self.assertRaises(ValueError):
+            release.inventory(self.repo)
+
+    def test_gallery_is_limited_to_reviewed_regular_files(self):
+        (self.gallery / "private.png").write_bytes(b"personal capture")
+        entries = release.inventory(self.repo)
+        self.assertIn("docs/screenshots/finder.png", entries)
+        self.assertNotIn("docs/screenshots/private.png", entries)
+        image = self.gallery / "finder.png"
+        image.unlink()
+        with self.assertRaises(ValueError):
+            release.inventory(self.repo)
+        image.symlink_to("private.png")
+        with self.assertRaises(ValueError):
+            release.inventory(self.repo)
+
+    def test_linked_screenshot_directory_rejected(self):
+        self.gallery.rename(self.repo / "other")
+        self.gallery.symlink_to("../other")
         with self.assertRaises(ValueError):
             release.inventory(self.repo)
 

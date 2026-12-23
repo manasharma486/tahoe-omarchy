@@ -1,20 +1,47 @@
 # Tahoe for Omarchy
 
-A macOS-style Hyprland desktop with a top menu bar, a bottom dock, floating
-windows, Finder, Quick Look and Spotlight. A second Quickshell process adds
-the notch, desktop widgets, window switcher, notification centre and overview.
+A macOS-inspired desktop for Omarchy, built with Hyprland and Quickshell.
+Use Finder to browse files, Spotlight to launch apps and Overview to move
+windows between desktops. The terminal installer previews changes and
+backs up your settings before it applies them.
+
+[Download the beta](https://github.com/manasharma486/tahoe-omarchy/releases/tag/v0.1.0-beta.1) · [Install](#install) · [Screenshots](#screenshots) · [Keyboard shortcuts](#desktop-controls) · [Recovery](home/.local/share/tahoe/UPDATE-SAFETY.md)
+
+![Tahoe Dark with Finder showing application categories, the menu bar, dock and desktop widgets](docs/screenshots/finder.png)
+
+## Screenshots
+
+These are full-resolution captures of Tahoe running in a separate
+1440 × 900 Hyprland session on Omarchy. The demo uses London weather
+and a selection of installed apps. Your dock and weather location are yours to choose.
+
+| Tahoe Dark | Tahoe Light |
+| --- | --- |
+| [![Dark desktop with clock, calendar, weather and media widgets](docs/screenshots/desktop.png)](docs/screenshots/desktop.png) | [![Finder with the light palette and lakeside wallpaper](docs/screenshots/light.png)](docs/screenshots/light.png) |
+| **Widget gallery** | **Window overview** |
+| [![Widget gallery with clock styles and the layout lock](docs/screenshots/widgets.png)](docs/screenshots/widgets.png) | [![Overview showing Finder and a terminal with live previews](docs/screenshots/overview.png)](docs/screenshots/overview.png) |
+| **Spotlight** | **Interactive installer** |
+| [![Spotlight finding Firefox in the light palette](docs/screenshots/spotlight.png)](docs/screenshots/spotlight.png) | [![Installer showing compatibility information, setup and recovery](docs/screenshots/installer.png)](docs/screenshots/installer.png) |
 
 ## Install
 
-From a terminal on Omarchy, extract the release and run setup as your
-normal user. If you have the source tree, run the last command from the
-repository root.
+Use an existing Omarchy installation with Lua-based Hyprland configuration.
+This beta was tested on Omarchy 4.6.1-1. Save your work before applying
+changes, as setup restarts both desktop shells.
+
+Download [tahoe-omarchy.tar.gz](https://github.com/manasharma486/tahoe-omarchy/releases/download/v0.1.0-beta.1/tahoe-omarchy.tar.gz)
+and [its checksum](https://github.com/manasharma486/tahoe-omarchy/releases/download/v0.1.0-beta.1/tahoe-omarchy.tar.gz.sha256)
+into the same folder. From that folder, run the following as your normal user.
 
 ```bash
+sha256sum --check tahoe-omarchy.tar.gz.sha256
 tar -xzf tahoe-omarchy.tar.gz
 cd tahoe-omarchy
+./install.sh --check
 ./install.sh
 ```
+
+If you already cloned the repository, run the last two commands from the project root.
 
 The wizard checks this machine, then offers **Set up Tahoe** and **Restore
 from a backup**. Choose a theme and wallpaper or keep your current theme.
@@ -167,6 +194,22 @@ and restore tests. See [the desktop notes](home/.local/share/tahoe/README.md)
 and bundled licences for credits, including WhiteSur by vinceliuice, Inter
 by Rasmus Andersson, Cyperx Spaces and the Quickshell components.
 
+## Contributors
+
+[Tahoe for Omarchy](https://github.com/manasharma486/tahoe-omarchy) is maintained by
+[MadN](https://github.com/manasharma486). Two AI coding assistants contributed to the implementation.
+
+- [OpenAI Codex](https://github.com/codex) worked on desktop integration, installer recovery, regression tests, release packaging and the screenshot gallery.
+- [Anthropic Claude](https://github.com/claude) worked on widget placement, the menu bar, the application launcher, window overview and installer flow.
+
+### Upstream projects
+
+The desktop builds on Omarchy, Hyprland, Quickshell and PCManFM-Qt.
+See the [desktop credits](home/.local/share/tahoe/README.md), [shell notices](home/.local/share/tahoe/shell/NOTICE)
+and [bundled licences](home/.local/share/tahoe/licenses/) for the work from lickintosh,
+WhiteSur, Cyperx Spaces, Inter and other upstream projects. The bundled components
+retain their own licences. Tahoe for Omarchy is an independent community project.
+
 ## Run the regression tests
 
 Run these from the source tree or the extracted archive as a normal user.
@@ -193,7 +236,7 @@ the repository root with Python 3.11 or newer.
 ```
 
 The archive contains a single `tahoe-omarchy/` directory with the desktop,
-installer, documentation, bundled licences, tests and a file manifest.
+installer, documentation, screenshots, bundled licences, tests and a file manifest.
 Extract it with `tar -xzf dist/tahoe-omarchy.tar.gz`. From the extracted
 directory run `./install.sh --check` before installing. Verification checks
 the archive against the current source tree. Review assets, metadata and

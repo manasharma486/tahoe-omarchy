@@ -18,6 +18,8 @@ import snapshot as desktop
 NAME = "tahoe-omarchy"
 REQUIRED = ("install.sh", "capture.sh", "snapshot.py", "tui.py", "release.py", "state.env",
             "README.md", "AGENTS.md")
+# Only these reviewed captures may ship. Do not include arbitrary local screenshots.
+GALLERY = ("finder", "desktop", "light", "widgets", "overview", "spotlight", "installer")
 OPTIONAL = ("LICENSE", "LICENSE.md", "LICENSE.txt", "COPYING", "NOTICE", "CLAUDE.md", ".gitignore")
 STATIC = set(desktop.PATHS) | set(desktop.HARDWARE) | {
     desktop.ENTRY, desktop.AUTO, desktop.CONFIG, desktop.BAR,
@@ -84,6 +86,14 @@ def selected(repo):
         path = repo / name
         if path.is_symlink() or not path.is_file():
             raise ValueError(f"Missing or linked release file {name}")
+        yield path
+    gallery = repo / "docs/screenshots"
+    if gallery.parent.is_symlink() or gallery.is_symlink():
+        raise ValueError("Screenshot directories must not be symlinks")
+    for name in GALLERY:
+        path = gallery / (name + ".png")
+        if path.is_symlink() or not path.is_file():
+            raise ValueError(f"Missing or linked screenshot {name}")
         yield path
     for path in sorted((repo / "tests").glob("test_*")):
         if path.suffix in (".py", ".js"):
